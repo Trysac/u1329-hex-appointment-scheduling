@@ -2,24 +2,24 @@
 
 ## Threat model
 
-`io.github.trysac:hex-appointment-scheduling` is a pure library without I/O. The main risks are:
+`io.github.trysac:hex-appointment-scheduling` is a library with in-memory adapters and a simulated calendar; it performs no real network or disk I/O.
 
-- **Supply chain**: a compromised dependency, Maven plugin or CI action. Mitigation: standard
-  library only, every plugin and dependency pinned to an exact version in `pom.xml`, OSV-Scanner
-  over every artifact Maven resolves and over `pom.xml` in the gates, Dependabot weekly updates,
-  actions pinned by commit SHA, minimal workflow permissions.
-- **Leaked secrets**: tokens committed by mistake. Mitigation: `gitleaks` runs in the local gates
-  and in CI; `.env` files are git-ignored.
-- **Insecure code**: command injection, unsafe deserialization, disabled TLS verification.
-  Mitigation: Error Prone and javac `-Xlint:all` with warnings as errors, and the factory's Semgrep
-  rules (`.semgrep/factory-rules.yml`, `nosemgrep` ignored); fix the code instead of silencing it.
-- **Untrusted input**: callers may pass hostile strings. Mitigation: validate input and throw
-  explicit, documented exceptions; never deserialize untrusted bytes with `ObjectInputStream`;
-  never start a shell with untrusted data.
+Defended:
+
+- Public constructors and methods reject `null` with `NullPointerException` (`Objects.requireNonNull`).
+- `AppointmentId` strips and accepts only `1..64` characters; `CustomerName` strips and accepts only `1..100`; `TimeSlot` requires `end` at least `1` minute after `start`; `BufferPolicy` rejects negative durations; in-memory caps must be at least `1`.
+- `SchedulingException` carries a stable code of `1..64` characters. The concrete codes are `APPOINTMENT_NOT_FOUND`, `CALENDAR_UNAVAILABLE`, `LATE_CANCELLATION` and `OVERLAPPING_APPOINTMENT`.
+- `ResilientCalendarAdapter` retries raw calendar failures (`3` attempts, no wait) and opens the circuit breaker after `5` failures in a window of `10` calls at a `50%` failure-rate threshold; an open breaker fails fast without calling the client.
+- Memory is bounded: `InMemoryAppointmentRepository` defaults to `1000` entries and evicts the oldest on a new identity when full; `InMemoryEventPublisher` defaults to `256` events and drops the oldest when full. Both are synchronized.
+- `Text.normalize` trims, lower-cases with `Locale.ROOT`, and throws `BlankInputException` for blank input.
+
+Not defended:
+
+- There is no authentication, authorization or rate limiting; any caller can use the public API.
+- There is no encryption at rest or in transit, no secret storage and no credential handling. The library has no real calendar provider, notifications, UI or synchronisation of `PENDING_SYNC` bookings.
+- Error messages can include the appointment id (at most `64` characters), the requested `TimeSlot`, or the remaining lead time. `CalendarUnavailableException` adds only the simple class name of the cause, not request data.
+- Validation covers the documented string lengths, slot ordering and buffer sign; it does not validate time-zone policy, calendar-provider semantics or `LocalDateTime` ranges beyond `end` being after `start`.
 
 ## Publishing
 
-Releases are git tags; publishing to Maven Central needs a namespace account and a signing key,
-which are never stored in the repository.
-
-To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+The repository contains no release credentials. Any future publishing must keep signing keys and registry tokens out of the repository and CI logs.

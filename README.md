@@ -1,19 +1,19 @@
 # hex-appointment-scheduling
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/Trysac/u1329-hex-appointment-scheduling/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u1329-hex-appointment-scheduling/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/license/mit)
 
-Appointment scheduling with DDD (availability, overlaps, cancellations) and Resilience4j adapters to a simulated external calendar
+Scheduling apps mix retry logic with booking rules. Here overlap rules stay in the domain and resilience lives only in the calendar adapter.
 
-## Problem
+- Two appointments overlap when they share at least `1` minute; with a buffer of `10` minutes, `09:00-09:30` blocks `09:35` and not `09:40`.
+- Cancelling less than `24` hours before the start throws `LateCancellationException`.
+- The circuit breaker opens after `5` failures in a window of `10` calls; retry makes `3` attempts.
+- With the calendar down, `BookAppointment` returns `BookingResult.Degraded` and stores the booking locally.
+- Time comes from an injected `Clock`; tests use fixed clocks and simulated calendars.
 
-Describe in two or three sentences the concrete problem this utility solves, who hits it, and what
-they do today without it. Replace this paragraph when the first real feature lands.
+## Installation
 
-## Install
-
-Maven coordinates `io.github.trysac:hex-appointment-scheduling`. Until it is published to Maven Central, build
-it from a release tag with `mvn install`, then declare:
+Maven:
 
 ```xml
 <dependency>
@@ -23,31 +23,47 @@ it from a release tag with `mvn install`, then declare:
 </dependency>
 ```
 
-Requires Java 21 or newer. No dependencies outside the standard library.
-
 ## Usage
 
 ```java
-import io.github.trysac.hex_appointment_scheduling.Text;
-
-// normalize trims surrounding whitespace and lower-cases the text.
-String name = Text.normalize("  Hello World "); // "hello world"
-
-// Blank input is rejected explicitly instead of returning an empty string.
-Text.normalize("   "); // throws BlankInputException ("input is blank")
+import io.github.trysac.hex_appointment_scheduling.bootstrap.SchedulingApp;
+import io.github.trysac.hex_appointment_scheduling.application.BookAppointment;
+import io.github.trysac.hex_appointment_scheduling.application.BookingResult;
+import io.github.trysac.hex_appointment_scheduling.domain.CustomerName;
+import io.github.trysac.hex_appointment_scheduling.domain.TimeSlot;
+import java.time.*;
+Clock clock = Clock.fixed(Instant.parse("2025-06-01T08:00:00Z"), ZoneOffset.UTC);
+SchedulingApp app = SchedulingApp.withSimulatedCalendar(clock);
+BookingResult result = app.bookAppointment().book(new BookAppointment.BookCommand(
+    new TimeSlot(LocalDateTime.parse("2025-06-02T09:00"), LocalDateTime.parse("2025-06-02T09:30")), new CustomerName("Alice")));
 ```
 
-## Documentation
+`BookAppointment.book` returns a sealed `BookingResult`: `Booked` when the external calendar acknowledged the slot, `Degraded` when the calendar was unavailable and the appointment was stored locally with status `PENDING_SYNC`. `CancelAppointment.cancel` enforces the domain cancellation rules.
 
-- [Architecture](docs/ARCHITECTURE.md) and [decisions](docs/decisions/)
-- [Testing](docs/TESTING.md) and [security](docs/SECURITY.md)
-- [Project record](docs/PROJECT.md) and [stack](docs/STACK.md)
-- [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
+## Public API
+
+- Root package: `io.github.trysac.hex_appointment_scheduling` with `Text.normalize(String)`. It strips and lower-cases with `Locale.ROOT`; `null` throws `NullPointerException`, and blank input throws `BlankInputException`.
+- Domain: `AppointmentId` accepts `1..64` characters after stripping; `CustomerName` accepts `1..100`; `TimeSlot` is half-open and requires `end` at least `1` minute after `start`; `BufferPolicy` rejects negative durations, and `BufferPolicy.DEFAULT` is `10` minutes. `Appointment` has `Status.CONFIRMED`, `Status.PENDING_SYNC` and `Status.CANCELLED`; `cancel(LocalDateTime)` enforces `CANCELLATION_LEAD_TIME` of `24` hours, throws `LateCancellationException` too late and `IllegalStateException` when already cancelled. A cancelled appointment never conflicts. `DomainEvent` is sealed with `AppointmentBooked` and `AppointmentCancelled`.
+- Application: `BookAppointment.book(BookCommand)` returns `BookingResult.Booked` or `BookingResult.Degraded`; overlap throws `OverlappingAppointmentException`. `CancelAppointment.cancel(CancelCommand)` throws `AppointmentNotFoundException` for an unknown id and `LateCancellationException` inside the lead time. Ports are `CalendarPort` (with `CalendarAck`), `AppointmentRepository` and `DomainEventPublisher`. Calendar outages are reported as `CalendarUnavailableException` with code `CALENDAR_UNAVAILABLE`.
+- Adapters: `ResilientCalendarAdapter.withDefaults(ExternalCalendarClient)` uses `MAX_ATTEMPTS = 3`, `FAILURE_THRESHOLD = 5`, `WINDOW_SIZE = 10` and a `50%` failure-rate threshold; an open breaker fails fast with `CalendarUnavailableException`. `SimulatedCalendarClient` has `setFailing` and `setTimingOut`. `InMemoryAppointmentRepository` defaults to `1000` entries and evicts the oldest on a new identity when full; `InMemoryEventPublisher` defaults to `256` events and drops the oldest when full. Caps below `1` are rejected.
+- Bootstrap: `SchedulingApp.withSimulatedCalendar(Clock)` and `SchedulingApp.withCalendar(Clock, ExternalCalendarClient)` wire the in-memory repository, in-memory publisher, resilient calendar and both use cases. `SchedulingApp` exposes `bookAppointment()`, `cancelAppointment()`, `repository()` and `eventPublisher()`.
+- Limits: persistence and events are in memory only; there is no real calendar provider, notification channel, UI or synchronisation of `PENDING_SYNC` bookings. Security limits are in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## How to verify
 
-Run `make ci` from the repository root. It runs the same gate as the factory and CI, and it must pass before a pull request.
+```bash
+mvn test
+```
+
+The tests use JUnit 5, hand-written fakes, a fixed `Clock` and the simulated calendar; no test calls a live calendar, network, or system clock.
+
+## Design
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — package layers, ports and adapters, decisions in the source.
+- [docs/TESTING.md](docs/TESTING.md) — tests present in `src/test/java`.
+- [docs/PROJECT.md](docs/PROJECT.md) — objective, scope and out-of-scope.
+- [docs/SECURITY.md](docs/SECURITY.md) — defended and not defended limits.
 
 ## License
 
-[MIT](LICENSE) (c) 2026 Miguel Gomez
+MIT — see [LICENSE](LICENSE).
