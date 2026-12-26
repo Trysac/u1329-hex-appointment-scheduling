@@ -11,7 +11,6 @@ Defended:
 - `SchedulingException` carries a stable code of `1..64` characters. The concrete codes are `APPOINTMENT_NOT_FOUND`, `CALENDAR_UNAVAILABLE`, `LATE_CANCELLATION` and `OVERLAPPING_APPOINTMENT`.
 - `ResilientCalendarAdapter` retries raw calendar failures (`3` attempts, no wait) and opens the circuit breaker after `5` failures in a window of `10` calls at a `50%` failure-rate threshold; an open breaker fails fast without calling the client.
 - Memory is bounded: `InMemoryAppointmentRepository` defaults to `1000` entries and evicts the oldest on a new identity when full; `InMemoryEventPublisher` defaults to `256` events and drops the oldest when full. Both are synchronized.
-- `Text.normalize` trims, lower-cases with `Locale.ROOT`, and throws `BlankInputException` for blank input.
 
 Not defended:
 

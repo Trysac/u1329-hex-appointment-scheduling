@@ -13,7 +13,13 @@ Scheduling apps mix retry logic with booking rules. Here overlap rules stay in t
 
 ## Installation
 
-Maven:
+The artifact is not on Maven Central yet. Build it from the source (Java 21, Maven 3.9):
+
+```bash
+git clone https://github.com/Trysac/u1329-hex-appointment-scheduling
+cd u1329-hex-appointment-scheduling
+mvn install -DskipTests
+```
 
 ```xml
 <dependency>
@@ -42,7 +48,6 @@ BookingResult result = app.bookAppointment().book(new BookAppointment.BookComman
 
 ## Public API
 
-- Root package: `io.github.trysac.hex_appointment_scheduling` with `Text.normalize(String)`. It strips and lower-cases with `Locale.ROOT`; `null` throws `NullPointerException`, and blank input throws `BlankInputException`.
 - Domain: `AppointmentId` accepts `1..64` characters after stripping; `CustomerName` accepts `1..100`; `TimeSlot` is half-open and requires `end` at least `1` minute after `start`; `BufferPolicy` rejects negative durations, and `BufferPolicy.DEFAULT` is `10` minutes. `Appointment` has `Status.CONFIRMED`, `Status.PENDING_SYNC` and `Status.CANCELLED`; `cancel(LocalDateTime)` enforces `CANCELLATION_LEAD_TIME` of `24` hours, throws `LateCancellationException` too late and `IllegalStateException` when already cancelled. A cancelled appointment never conflicts. `DomainEvent` is sealed with `AppointmentBooked` and `AppointmentCancelled`.
 - Application: `BookAppointment.book(BookCommand)` returns `BookingResult.Booked` or `BookingResult.Degraded`; overlap throws `OverlappingAppointmentException`. `CancelAppointment.cancel(CancelCommand)` throws `AppointmentNotFoundException` for an unknown id and `LateCancellationException` inside the lead time. Ports are `CalendarPort` (with `CalendarAck`), `AppointmentRepository` and `DomainEventPublisher`. Calendar outages are reported as `CalendarUnavailableException` with code `CALENDAR_UNAVAILABLE`.
 - Adapters: `ResilientCalendarAdapter.withDefaults(ExternalCalendarClient)` uses `MAX_ATTEMPTS = 3`, `FAILURE_THRESHOLD = 5`, `WINDOW_SIZE = 10` and a `50%` failure-rate threshold; an open breaker fails fast with `CalendarUnavailableException`. `SimulatedCalendarClient` has `setFailing` and `setTimingOut`. `InMemoryAppointmentRepository` defaults to `1000` entries and evicts the oldest on a new identity when full; `InMemoryEventPublisher` defaults to `256` events and drops the oldest when full. Caps below `1` are rejected.
